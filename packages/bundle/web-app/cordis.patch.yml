@@ -100,6 +100,12 @@
     - id: plugin-inventory
       name: '@deepseek-ai/dsh-host-plugin-inventory'
 
+    # Lexiang knowledge-base browse service: wraps the mcp__lexiang__* tools
+    # (registered by the mcp-lexiang row from $DSH_HOME/cordis.patch.yml) as
+    # Typert Remote endpoints for the browser UI.
+    - id: lexiang-service
+      name: '@deepseek-ai/dsh-lexiang-service'
+
     # The API gateway: the transport-agnostic dispatch face every client shape
     # shares. The base layer's agent-default-model service owns the default model.
     - id: api-gateway
@@ -236,6 +242,11 @@
 
     - id: ui-workspace
       name: '@deepseek-ai/dsh-client-ui-workspace'
+
+    # Lexiang knowledge-base browser: a sidebar footer action opens the
+    # tree/search drawer over the lexiang Host Remote.
+    - id: ui-lexiang
+      name: '@deepseek-ai/dsh-client-ui-lexiang'
 
     # Input triggers: the '/' | '@' pipeline (ui-input-trigger), the command surface over
     # it (ui-commands), and the reference sources (ui-skill / ui-reference).

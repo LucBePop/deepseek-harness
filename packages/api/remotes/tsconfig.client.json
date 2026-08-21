@@ -40,6 +40,9 @@
       "path": "../../feedback/message-feedback"
     },
     {
+      "path": "../../lexiang/lexiang-service"
+    },
+    {
       "path": "../../host/plugin-inventory"
     },
     {
