@@ -15,10 +15,20 @@ export type AskAgentResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: 'no-session' | 'invalid-link' | 'rejected' | 'transport-error' }
 
+/**
+ * Outcome of opening one node. Pages resolve synchronously to `opened` and
+ * open a new tab. File/HTML entries resolve asynchronously then trigger the
+ * browser download directly (`download-started`), or fail (`download-error`).
+ */
+export type OpenLinkResult =
+  | { readonly outcome: 'opened' }
+  | { readonly outcome: 'download-started' }
+  | { readonly outcome: 'download-error'; readonly message: string }
+
 /** Injected callbacks handed to the footer-action row by this plugin. */
 export interface LexiangActionInjected {
-  /** Open one node's lexiangla link in a new tab. */
-  openLink: (node: LexiangNode) => void
+  /** Open one node: pages open a new tab; file/HTML entries resolve a download. */
+  openLink: (node: LexiangNode) => OpenLinkResult | Promise<OpenLinkResult>
   /** Ask the current session's agent to read one node's document. */
   askAgent: (node: LexiangNode) => Promise<AskAgentResult>
   /** The tree controller backing the drawer. */
@@ -36,8 +46,8 @@ export type LexiangActionProps =
 export interface LexiangPanelInjected {
   /** Close the drawer. */
   close: () => void
-  /** Open one node's lexiangla link in a new tab. */
-  openLink: (node: LexiangNode) => void
+  /** Open one node: pages open a new tab; file/HTML entries resolve a download. */
+  openLink: (node: LexiangNode) => OpenLinkResult | Promise<OpenLinkResult>
   /** Ask the current session's agent to read one node's document. */
   askAgent: (node: LexiangNode) => Promise<AskAgentResult>
   /** The tree controller backing the drawer. */

@@ -17,7 +17,7 @@ import type { LexiangNode } from '@deepseek-ai/dsh-lexiang-service/types'
 import { LexiangController } from './controller.ts'
 import { LexiangAction } from './LexiangAction.tsx'
 import { en, zh, type LexiangKey } from './locales.ts'
-import type { AskAgentResult, LexiangActionInjected } from './slots.ts'
+import type { AskAgentResult, LexiangActionInjected, OpenLinkResult } from './slots.ts'
 
 export type {
   LexiangActionInjected, LexiangActionProps, LexiangPanelInjected, LexiangPanelProps,
@@ -70,11 +70,33 @@ export function apply(ctx: ClientContext): void {
 
   const controller = new LexiangController(ctx.remote.lexiang)
 
-  /** Open one node's lexiangla page in a new tab. */
-  const openLink = (node: LexiangNode): void => {
+  /**
+   * Open one node. Page links open a new tab synchronously. File/HTML entries
+   * resolve a temporary download URL, then open it directly to trigger the
+   * download — the one-click experience. `noreferrer` keeps both requests free
+   * of this app's origin as the Referer, which EdgeOne hotlink rules on
+   * lexiangla.com / the asset host otherwise reject (567). The async gap before
+   * `window.open` is occasionally popup-blocked; a null handle surfaces as a
+   * retryable error rather than failing silently.
+   */
+  const openLink = async (node: LexiangNode): Promise<OpenLinkResult> => {
     const url = resolveLink(controller.getSnapshot().identity, node)
-    if (url === undefined) return
-    window.open(url, '_blank', 'noopener')
+    if (url !== undefined) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+      return { outcome: 'opened' }
+    }
+    try {
+      const result = await ctx.remote.lexiang.download({ entryId: node.id })
+      if (!(result.ok && result.value.ok && result.value.value.url.length > 0)) {
+        return { outcome: 'download-error', message: '未能生成下载链接' }
+      }
+      const win = window.open(result.value.value.url, '_blank', 'noopener,noreferrer')
+      if (win === null) return { outcome: 'download-error', message: '浏览器拦截了弹窗，请允许后重试' }
+      return { outcome: 'download-started' }
+    } catch (error) {
+      console.error('[ui-lexiang] openLink download failed:', error)
+      return { outcome: 'download-error', message: '下载失败，请重试' }
+    }
   }
 
   /**
@@ -88,7 +110,6 @@ export function apply(ctx: ClientContext): void {
     const binding = current === undefined ? undefined : ctx.sessions.binding(current)
     if (binding === undefined) return { ok: false, code: 'no-session' }
     const url = resolveLink(controller.getSnapshot().identity, node)
-    if (url === undefined) return { ok: false, code: 'invalid-link' }
     // Verify the entry before sending: an invalid id must not surface as
     // success. A transport throw here is a failure, not a rejection.
     let described
@@ -98,7 +119,9 @@ export function apply(ctx: ClientContext): void {
       return { ok: false, code: 'transport-error' }
     }
     if (!described.ok || !described.value.ok) return { ok: false, code: 'invalid-link' }
-    const text = `请读取乐享文档《${node.name}》（entry_id: ${node.id}）\n链接：${url}，并总结内容要点。`
+    const text = url !== undefined
+      ? `请读取乐享文档《${node.name}》（entry_id: ${node.id}）\n链接：${url}，并总结内容要点。`
+      : `请读取乐享知识库文件《${node.name}》（entry_id: ${node.id}）。这是文件类型（非网页），没有直接网页链接。请用乐享接口读取：先用 entry_describe_entry 确认该条目类型，若是 file/document 等文件类型，则取其 target_id 作为 file_id，再调用 file_download_file 下载文件内容，解析（若是 HTML 则提取正文；若是 PDF/Office 则提取文本）后总结内容要点。`
     let sent
     try {
       sent = await binding.session.prompt([{ type: 'text', text }], 'steer')

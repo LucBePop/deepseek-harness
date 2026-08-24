@@ -55,6 +55,10 @@ async function bench(overrides: {
       calls.push({ method: 'describe', request })
       return carried({ ok: true as const, value: { entry: { id: 'p1', name: 'README', entryType: 'page' } } })
     },
+    download: (request: unknown) => {
+      calls.push({ method: 'download', request })
+      return carried({ ok: true as const, value: { url: 'https://file.lexiang-asset.com/x.html?sig=1', fileName: 'x.html' } })
+    },
     ...overrides.remote,
   }
   class RemoteService extends Service {
@@ -191,5 +195,37 @@ describe('ui-lexiang browser plugin', () => {
     const injected = benchValue.action()?.inject?.() as { askAgent: AskAgentShape }
     const result = await injected.askAgent({ id: 'p1', name: 'README', link: '/pages/p1' })
     expect(result).toEqual({ ok: false, code: 'transport-error' })
+  })
+
+  it('openLink on a file triggers a download and reports download-started', async () => {
+    const winOpen = vi.spyOn(window, 'open').mockImplementation(() => ({}) as unknown as Window)
+    const benchValue = await bench()
+    const injected = benchValue.action()?.inject?.() as { openLink: (node: unknown) => Promise<unknown> }
+    const result = await injected.openLink({ id: 'file-1', name: '复盘卡.html', kind: 'file' })
+    expect(result).toEqual({ outcome: 'download-started' })
+    expect(winOpen).toHaveBeenCalledWith(
+      'https://file.lexiang-asset.com/x.html?sig=1', '_blank', 'noopener,noreferrer',
+    )
+    expect(benchValue.calls.some(call => call.method === 'download')).toBe(true)
+    winOpen.mockRestore()
+  })
+
+  it('openLink on a page opens the link and reports opened', async () => {
+    const winOpen = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const benchValue = await bench()
+    const injected = benchValue.action()?.inject?.() as { openLink: (node: unknown) => Promise<unknown> }
+    const result = await injected.openLink({ id: 'p1', name: 'README', kind: 'page', link: '/pages/p1' })
+    expect(result).toEqual({ outcome: 'opened' })
+    expect(winOpen).toHaveBeenCalledWith(expect.stringContaining('/pages/p1'), '_blank', 'noopener,noreferrer')
+    winOpen.mockRestore()
+  })
+
+  it('openLink maps a throwing download to download-error (retryable)', async () => {
+    const benchValue = await bench({
+      remote: { download: () => { throw new Error('net down') } },
+    })
+    const injected = benchValue.action()?.inject?.() as { openLink: (node: unknown) => Promise<unknown> }
+    const result = await injected.openLink({ id: 'file-1', name: 'x', kind: 'file' })
+    expect(result).toEqual({ outcome: 'download-error', message: '下载失败，请重试' })
   })
 })

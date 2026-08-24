@@ -9,7 +9,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { LexiangNode, LexiangSearchHit } from '@deepseek-ai/dsh-lexiang-service/types'
 import type { LexiangTreeView } from './controller.ts'
 import type { LexiangKey } from './locales.ts'
-import type { AskAgentResult, LexiangPanelProps } from './slots.ts'
+import type { AskAgentResult, LexiangPanelProps, OpenLinkResult } from './slots.ts'
 import css from './LexiangPanel.module.css'
 
 const KIND_ICON: Record<string, string> = {
@@ -48,6 +48,10 @@ export function LexiangPanel({ close, openLink, askAgent, controller, t }: Lexia
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<LexiangNode | null>(null)
   const [agentNotice, setAgentNotice] = useState<{ ok: boolean; code: string } | null>(null)
+  const [download, setDownload] = useState<{
+    status: 'idle' | 'loading' | 'error'
+    message?: string
+  }>({ status: 'idle' })
 
   // Seed identity and the team roots once.
   useEffect(() => {
@@ -102,6 +106,25 @@ export function LexiangPanel({ close, openLink, askAgent, controller, t }: Lexia
     setAgentNotice(result.ok
       ? { ok: true, code: 'sent' }
       : { ok: false, code: result.code })
+  }
+
+  /** Open a page, or trigger a file/HTML download directly. */
+  const handleOpenLink = async (): Promise<void> => {
+    if (selected === null) return
+    // Guard against repeat clicks while a download URL is being resolved.
+    if (download.status === 'loading') return
+    setDownload({ status: 'loading' })
+    let result: OpenLinkResult
+    try {
+      result = await openLink(selected)
+    } catch {
+      result = { outcome: 'download-error', message: '打开失败，请重试' }
+    }
+    if (result.outcome === 'opened' || result.outcome === 'download-started') {
+      setDownload({ status: 'idle' })
+      return
+    }
+    setDownload({ status: 'error', message: result.message })
   }
 
   const search = view.search
@@ -203,12 +226,23 @@ export function LexiangPanel({ close, openLink, askAgent, controller, t }: Lexia
                 {agentNotice.ok ? t('agent.sent') : t(agentNoticeKey(agentNotice.code))}
               </span>
             )}
-            <button className={css.action} disabled={selected.link === undefined} onClick={() => { openLink(selected) }}>
+            <button className={css.action}
+              disabled={(selected.kind !== 'file' && selected.link === undefined) || download.status === 'loading'}
+              onClick={() => { void handleOpenLink() }}>
               {t('menu.open')}
             </button>
             <button className={(css.action ?? '') + ' ' + (css.primary ?? '')} onClick={() => { void handleAskAgent() }}>
               {t('menu.agent')}
             </button>
+            {download.status === 'loading' && (
+              <span className={css.statusRow}><span className={css.spinner} />{t('download.loading')}</span>
+            )}
+            {download.status === 'error' && (
+              <span style={{ color: '#d4380d' }}>
+                {download.message ?? t('download.failed')}{' '}
+                <button className={css.action} onClick={() => { void handleOpenLink() }}>{t('tree.retry')}</button>
+              </span>
+            )}
           </div>
         )}
 

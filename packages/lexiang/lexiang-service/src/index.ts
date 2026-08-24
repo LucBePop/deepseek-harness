@@ -25,6 +25,8 @@ import type {
   LexiangBrowseResult,
   LexiangDescribeRequest,
   LexiangDescribeResult,
+  LexiangDownloadRequest,
+  LexiangDownloadResult,
   LexiangEntryMeta,
   LexiangNode,
   LexiangNodeKind,
@@ -105,6 +107,14 @@ const MAX_LIST_ITEMS = 500
 
 /** Per-page listing size passed to MCP calls that accept `limit`. */
 const LIST_PAGE_SIZE = 100
+
+/**
+ * Only `entry_type === 'file'` is verified as resolvable to a download URL via
+ * `target_id` → `file_download_file`. Pages/folders/spaces never resolve a
+ * file download; a document/video/attachment also reports `entry_type: "file"`
+ * (distinguished only by extension), so this single value covers them.
+ */
+const DOWNLOADABLE_ENTRY_TYPES = new Set(['file'])
 
 /**
  * Lexiang browsing service. Remote endpoints:
@@ -302,6 +312,7 @@ export class LexiangService extends TypertRemoteService {
         entry_type?: string
         space_id?: string
         parent_id?: string
+        target_id?: string
       } }>('entry_describe_entry', { entry_id: request.entryId })
       const entry = data.entry ?? data as unknown as {
         id?: string
@@ -309,6 +320,7 @@ export class LexiangService extends TypertRemoteService {
         entry_type?: string
         space_id?: string
         parent_id?: string
+        target_id?: string
       }
       const meta: LexiangEntryMeta = {
         id: entry.id ?? request.entryId,
@@ -316,6 +328,7 @@ export class LexiangService extends TypertRemoteService {
         entryType: entry.entry_type ?? 'unknown',
         ...(entry.space_id !== undefined ? { spaceId: entry.space_id } : {}),
         ...(entry.parent_id !== undefined ? { parentId: entry.parent_id } : {}),
+        ...(entry.target_id !== undefined ? { targetId: entry.target_id } : {}),
       }
       return success({ entry: meta })
     } catch (error) {
@@ -338,6 +351,76 @@ export class LexiangService extends TypertRemoteService {
     } catch (error) {
       return rejected(this.failure('mcp-error', error))
     }
+  }
+
+  /**
+   * Resolve one entry into a temporary download URL. Only verified-downloadable
+   * file entries (`entry_type: "file"`) carry a `target_id` (the underlying file
+   * id); that id is fed to the read-only `file_download_file` to obtain a
+   * short-lived HTTPS signed URL on the LeXiang asset CDN. Non-file entries and
+   * entries without a `target_id` fail explicitly.
+   * @param request - the entry to download.
+   * @returns a temporary download URL + display filename, or an explicit failure.
+   */
+  @Remote('download')
+  async download(request: LexiangDownloadRequest): Promise<LexiangDownloadResult> {
+    try {
+      const data = await this.callMcp<{
+        entry?: {
+          id?: string
+          name?: string
+          entry_type?: string
+          target_id?: string
+        }
+      }>('entry_describe_entry', { entry_id: request.entryId })
+      const entry = (data.entry ?? data) as {
+        id?: string
+        name?: string
+        entry_type?: string
+        target_id?: string
+      }
+      // Only verified-downloadable entry types resolve a file URL. Pages,
+      // folders, and spaces never carry a downloadable file id.
+      if (typeof entry.entry_type !== 'string' || !DOWNLOADABLE_ENTRY_TYPES.has(entry.entry_type)) {
+        return rejected(this.failure('mcp-error', new Error(
+          `entry ${request.entryId} (${entry.entry_type ?? 'unknown'}) is not downloadable`,
+        )))
+      }
+      // The underlying file id is the entry's `target_id`; the entry id itself
+      // is NOT the file id, so never fall back to it.
+      const fileId = typeof entry.target_id === 'string' && entry.target_id.length > 0
+        ? entry.target_id
+        : undefined
+      if (fileId === undefined) {
+        return rejected(this.failure('mcp-error', new Error(`entry ${request.entryId} has no target_id`)))
+      }
+      const file = await this.callMcp<{ url?: unknown }>('file_download_file', { file_id: fileId })
+      const url = this.parseDownloadUrl(file)
+      if (url === undefined) {
+        return rejected(this.failure('mcp-error', new Error('file_download_file returned no usable url')))
+      }
+      return success({
+        url,
+        fileName: typeof entry.name === 'string' && entry.name.length > 0 ? entry.name : '(未命名文件)',
+      })
+    } catch (error) {
+      return rejected(this.failure('mcp-error', error))
+    }
+  }
+
+  /**
+   * Resolve the download URL from a `file_download_file` payload using the
+   * verified contract: the signed URL lives in `url`, is HTTPS, and is hosted
+   * on the confirmed LeXiang asset CDN (`*.lexiang-asset.com`). Anything else
+   * (wrong field, http, foreign host) is rejected rather than guessed.
+   */
+  private parseDownloadUrl(data: { url?: unknown }): string | undefined {
+    const value = typeof data.url === 'string' ? data.url.trim() : undefined
+    if (value === undefined || value.length === 0) return undefined
+    // The confirmed asset host is file.lexiang-asset.com; require https and the
+    // canonical `*.lexiang-asset.com` suffix, never a bare relative or http URL.
+    if (!/^https:\/\/(?:[a-z0-9-]+\.)*lexiang-asset\.com\//ui.test(value)) return undefined
+    return value
   }
 
   /**
@@ -379,13 +462,15 @@ export class LexiangService extends TypertRemoteService {
     return value
   }
 
-  /** Derive a clickable lexiangla link for a search hit when possible. */
-  private hitLink(targetType: string | undefined, id: string, teamId: string | undefined): string | undefined {
+  /**
+   * Derive a viewable lexiangla link for a search hit when possible. Only page
+   * entries produce a `/pages/<id>` link; file/video/attachment hits stay
+   * link-less so the drawer routes them to download — the same rule as the
+   * browse tree, keeping file behavior consistent across search and browse.
+   */
+  private hitLink(targetType: string | undefined, id: string, _teamId: string | undefined): string | undefined {
     if (typeof id !== 'string' || id.length === 0) return undefined
     if (targetType === 'kb_page') return `/pages/${id}`
-    if ((targetType === 'kb_file' || targetType === 'kb_video') && typeof teamId === 'string') {
-      return `/teams/${teamId}/docs/${id}`
-    }
     return undefined
   }
 

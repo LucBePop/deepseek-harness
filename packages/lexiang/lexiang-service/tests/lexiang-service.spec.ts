@@ -79,7 +79,7 @@ describe('LexiangService public contract', () => {
   it('publishes the exact Gateway namespace and Remote method names', () => {
     const { service } = makeHarness(() => envelope({ teams: [] }))
     expect(remoteMethods(service).map(marker => marker.method).sort()).toEqual(
-      ['browse', 'describe', 'search', 'whoami'],
+      ['browse', 'describe', 'download', 'search', 'whoami'],
     )
   })
 })
@@ -205,17 +205,14 @@ describe('browse', () => {
 })
 
 describe('search', () => {
-  it('projects docs with stripped highlight markup and links', async () => {
+  it('projects docs: page hits get a /pages/ link; file hits stay link-less', async () => {
     const { service } = makeHarness((name) => {
       if (name === 'mcp__lexiang__search_kb_search') {
         return envelope({
-          docs: [{
-            id: 'hit-1',
-            title: '<em>施</em>耐德直播',
-            target_type: 'kb_file',
-            target_id: 'file-1',
-            team_id: 'team-1',
-          }],
+          docs: [
+            { id: 'page-1', title: '<em>施</em>耐德直播', target_type: 'kb_page', target_id: 'page-1' },
+            { id: 'file-1', title: '复盘卡.html', target_type: 'kb_file', target_id: 'file-1', team_id: 'team-1' },
+          ],
         })
       }
       return failureResult()
@@ -223,12 +220,10 @@ describe('search', () => {
     const result = await service.search({ keyword: '施耐德' })
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.value.hits[0]).toMatchObject({
-      id: 'file-1',
-      name: '施耐德直播',
-      type: 'kb_file',
-      link: '/teams/team-1/docs/file-1',
-    })
+    const page = result.value.hits.find(hit => hit.type === 'kb_page')
+    expect(page?.link).toBe('/pages/page-1')
+    const file = result.value.hits.find(hit => hit.type === 'kb_file')
+    expect(file?.link).toBeUndefined()
   })
 
   it('clamps an out-of-range limit into the safe window', async () => {
@@ -308,5 +303,96 @@ describe('describe', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.value.entry).toMatchObject({ id: 'page-1', name: 'README', entryType: 'page' })
+  })
+})
+
+describe('download', () => {
+  it('resolves a file entry via its target_id and asserts the MCP file id', async () => {
+    const { service, execute } = makeHarness((name) => {
+      if (name === 'mcp__lexiang__entry_describe_entry') {
+        return envelope({ entry: { id: 'entry-1', name: '复盘卡.html', entry_type: 'file', target_id: 'file-9' } })
+      }
+      if (name === 'mcp__lexiang__file_download_file') {
+        return envelope({ url: 'https://file.lexiang-asset.com/path/card.html?sig=abc' })
+      }
+      return failureResult()
+    })
+    const result = await service.download({ entryId: 'entry-1' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value).toMatchObject({
+      url: 'https://file.lexiang-asset.com/path/card.html?sig=abc',
+      fileName: '复盘卡.html',
+    })
+    // The underlying file id must be `target_id`, never the entry id.
+    const downloadCall = execute.mock.calls
+      .map(call => call[0])
+      .find(call => call.name === 'mcp__lexiang__file_download_file')
+    expect(downloadCall).toBeDefined()
+    expect(downloadCall?.arguments).toEqual({ file_id: 'file-9' })
+  })
+
+  it('fails a non-file entry and never calls the download tool', async () => {
+    const { service, execute } = makeHarness((name) => {
+      if (name === 'mcp__lexiang__entry_describe_entry') {
+        return envelope({ entry: { id: 'page-1', name: 'README', entry_type: 'page' } })
+      }
+      return failureResult()
+    })
+    const result = await service.download({ entryId: 'page-1' })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('mcp-error')
+    expect(execute.mock.calls.some(call => call[0].name === 'mcp__lexiang__file_download_file')).toBe(false)
+  })
+
+  it('fails a file entry without a target_id', async () => {
+    const { service, execute } = makeHarness((name) => {
+      if (name === 'mcp__lexiang__entry_describe_entry') {
+        return envelope({ entry: { id: 'file-1', name: 'x.html', entry_type: 'file' } })
+      }
+      return failureResult()
+    })
+    const result = await service.download({ entryId: 'file-1' })
+    expect(result.ok).toBe(false)
+    expect(execute.mock.calls.some(call => call[0].name === 'mcp__lexiang__file_download_file')).toBe(false)
+  })
+
+  it('rejects a download URL outside the confirmed asset host', async () => {
+    const { service } = makeHarness((name) => {
+      if (name === 'mcp__lexiang__entry_describe_entry') {
+        return envelope({ entry: { id: 'file-1', name: 'x.html', entry_type: 'file', target_id: 'file-9' } })
+      }
+      if (name === 'mcp__lexiang__file_download_file') {
+        return envelope({ url: 'https://evil.example.com/x.html' })
+      }
+      return failureResult()
+    })
+    const result = await service.download({ entryId: 'file-1' })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('mcp-error')
+  })
+
+  it('rejects a non-HTTPS or malformed download URL', async () => {
+    const { service } = makeHarness((name) => {
+      if (name === 'mcp__lexiang__entry_describe_entry') {
+        return envelope({ entry: { id: 'file-1', name: 'x.html', entry_type: 'file', target_id: 'file-9' } })
+      }
+      if (name === 'mcp__lexiang__file_download_file') {
+        return envelope({ url: 'http://file.lexiang-asset.com/x.html' })
+      }
+      return failureResult()
+    })
+    const result = await service.download({ entryId: 'file-1' })
+    expect(result.ok).toBe(false)
+  })
+
+  it('maps an MCP failure to a stable error', async () => {
+    const { service } = makeHarness(() => failureResult())
+    const result = await service.download({ entryId: 'file-1' })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('mcp-error')
   })
 })

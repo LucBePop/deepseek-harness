@@ -24,6 +24,8 @@ const zh = {
   'agent.invalidLink': '无法生成文档链接',
   'agent.rejected': '发送被拒绝，请重试',
   'agent.failed': '发送失败，请重试',
+  'download.loading': '下载中…',
+  'download.failed': '下载失败',
   'browse.error': '乐享连接失败',
   'root.error': '无法连接乐享，请检查 MCP token',
 } satisfies Record<string, string>
@@ -52,6 +54,8 @@ const en: Record<keyof typeof zh, string> = {
   'agent.invalidLink': 'Cannot build document link',
   'agent.rejected': 'Prompt rejected, retry',
   'agent.failed': 'Send failed, retry',
+  'download.loading': 'Preparing download…',
+  'download.failed': 'Download failed',
   'browse.error': 'Lexiang connection failed',
   'root.error': 'Cannot reach Lexiang — check the MCP token',
 }

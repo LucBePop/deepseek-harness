@@ -115,6 +115,8 @@ export interface LexiangEntryMeta {
   /** Owning knowledge base id when reported. */
   readonly spaceId?: string
   readonly parentId?: string
+  /** File id (target_id) when the entry is a file/video/attachment. */
+  readonly targetId?: string
 }
 
 /** A successful describe. */
@@ -161,3 +163,31 @@ export interface LexiangWhoamiFailure {
 export type LexiangWhoamiResult =
   | { readonly ok: true; readonly value: LexiangWhoamiValue }
   | { readonly ok: false; readonly error: LexiangWhoamiFailure }
+
+/** Request to resolve one entry into a temporary download URL. */
+export interface LexiangDownloadRequest {
+  readonly entryId: string
+}
+
+/** A resolved temporary download URL for a file/HTML entry. */
+export interface LexiangDownloadValue {
+  /** Temporary (signed) HTTPS download URL for the file/HTML content. */
+  readonly url: string
+  /**
+   * Display-only file name. The actual downloaded filename is determined by the
+   * server's `Content-Disposition` on the signed URL; this value is for UI
+   * display / future download implementations, never for asserting the filename.
+   */
+  readonly fileName: string
+}
+
+/** Failed download with a stable business code. */
+export interface LexiangDownloadFailure {
+  readonly code: 'mcp-unavailable' | 'mcp-error'
+  readonly message: string
+}
+
+/** Result returned by the `download` operation. */
+export type LexiangDownloadResult =
+  | { readonly ok: true; readonly value: LexiangDownloadValue }
+  | { readonly ok: false; readonly error: LexiangDownloadFailure }
