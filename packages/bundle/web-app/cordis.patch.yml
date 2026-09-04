@@ -100,6 +100,11 @@
     - id: workspace-controller
       name: '@deepseek-ai/dsh-api-workspace-controller'
 
+    # Lexiang knowledge-base browse service: wraps the mcp__lexiang__* tools
+    # registered by the user-level mcp-lexiang row as a browser Remote.
+    - id: lexiang-service
+      name: '@deepseek-ai/dsh-lexiang-service'
+
     - id: cordis-host-runner
       name: '@deepseek-ai/dsh-cordis-host-runner'
 
@@ -240,6 +245,11 @@
 
     - id: ui-workspace
       name: '@deepseek-ai/dsh-client-ui-workspace'
+
+    # Lexiang knowledge-base browser: a sidebar footer action opens the
+    # tree/search drawer over the lexiang Host Remote.
+    - id: ui-lexiang
+      name: '@deepseek-ai/dsh-client-ui-lexiang'
 
     # Input triggers: the '/' | '@' pipeline (ui-input-trigger), the command surface over
     # it (ui-commands), and the reference sources (ui-skill / ui-reference).

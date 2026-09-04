@@ -227,6 +227,12 @@
       // util/ folders are role-named without the util- prefix their npm names carry,
       // so these aliases stay hand-written like dsh-util-crypto above.
       "@deepseek-ai/dsh-util-time": ["./packages/util/time/src"],
+      // Lexiang package names include their feature role, so they do not match
+      // the generated directory-name aliases below.
+      "@deepseek-ai/dsh-lexiang-service": ["./packages/lexiang/lexiang-service/src"],
+      "@deepseek-ai/dsh-lexiang-service/types": ["./packages/lexiang/lexiang-service/src/types.ts"],
+      "@deepseek-ai/dsh-client-ui-lexiang": ["./packages/client/ui-lexiang/src"],
+      "@deepseek-ai/dsh-client-ui-lexiang/client": ["./packages/client/ui-lexiang/src/client"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],
       "@deepseek-ai/dsh-acp-app": ["./packages/bundle/acp-app/src"],
