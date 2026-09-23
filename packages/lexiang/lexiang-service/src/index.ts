@@ -483,7 +483,8 @@ export class LexiangService extends TypertRemoteService {
   }
 
   /**
-   * Call one `mcp__lexiang__*` tool through the registry and project the
+   * Call a directly registered MCP tool, or dispatch a discovery-only tool
+   * through Lexiang's `call_tool` entry, and project the
    * canonical envelope (`{code, message, data}`) into the caller's type.
    * Structured content wins when the server supplies it; otherwise the first
    * text block's JSON payload is parsed. Non-zero envelopes throw.
@@ -492,10 +493,13 @@ export class LexiangService extends TypertRemoteService {
    * @returns the envelope `data` projection.
    */
   private async callMcp<T>(rawName: string, args: Record<string, unknown>): Promise<T> {
+    const directName = `mcp__lexiang__${rawName}`
+    const useDispatcher = this.ctx.tools.get(directName) === undefined
+      && this.ctx.tools.get('mcp__lexiang__call_tool') !== undefined
     const result = await this.ctx.tools.execute({
       callId: ToolCallId(randomUUID()),
-      name: `mcp__lexiang__${rawName}`,
-      arguments: args,
+      name: useDispatcher ? 'mcp__lexiang__call_tool' : directName,
+      arguments: useDispatcher ? { tool_name: rawName, arguments: args } : args,
       signal: AbortSignal.timeout(MCP_CALL_TIMEOUT_MS),
     })
     if (result.isError) {

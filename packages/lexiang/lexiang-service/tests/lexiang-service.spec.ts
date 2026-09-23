@@ -57,9 +57,10 @@ function harness(handler: (name: string, args: Record<string, unknown>) => ToolE
   const execute = vi.fn(async (exec: { name: string; arguments: unknown }) =>
     handler(exec.name, (exec.arguments ?? {}) as Record<string, unknown>))
   const ctx = new Context()
-  ;(ctx as unknown as { tools: unknown }).tools = { execute }
+  const get = vi.fn((): unknown => ({}))
+  ;(ctx as unknown as { tools: unknown }).tools = { execute, get }
   const service = new LexiangService(ctx)
-  return { ctx, service, execute }
+  return { ctx, service, execute, get }
 }
 
 const harnesses: ReturnType<typeof harness>[] = []
@@ -85,6 +86,27 @@ describe('LexiangService public contract', () => {
 })
 
 describe('browse', () => {
+  it('dispatches discovery-only tools while retaining direct identity calls', async () => {
+    const { service, execute, get } = makeHarness((name, args) => {
+      if (name === 'mcp__lexiang__whoami') return IDENTITY
+      if (name === 'mcp__lexiang__call_tool' && args.tool_name === 'team_list_teams') {
+        return envelope({ teams: [TEAM] })
+      }
+      return failureResult()
+    })
+    get.mockImplementation((...args: unknown[]) =>
+      args[0] === 'mcp__lexiang__team_list_teams' ? undefined : {})
+    const result = await service.browse({ scope: { scope: 'teams' } })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.value.nodes.map(node => node.name)).toEqual(['个人知识库', '抖音团队'])
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'mcp__lexiang__call_tool',
+      arguments: { tool_name: 'team_list_teams', arguments: { limit: 100 } },
+    }))
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ name: 'mcp__lexiang__whoami' }))
+  })
+
   it('lists teams with the personal knowledge base injected above them', async () => {
     const { service } = makeHarness((name) => {
       if (name === 'mcp__lexiang__whoami') return IDENTITY
