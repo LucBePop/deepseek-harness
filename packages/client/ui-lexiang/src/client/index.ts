@@ -16,6 +16,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 // Type-only: pulls the Session Controller adapter merge (ctx.sessions).
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+// Type-only: the workspace navigation service owns the selected main session.
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // Type-only: pulls the ui-sidebar SlotMap merge (the footer-action entry).
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { LexiangNode } from '@deepseek-ai/dsh-lexiang-service/types'
@@ -46,7 +48,7 @@ const NS = 'lexiang'
  * Required services: slot registry, the generated Remote namespace, sessions
  * (for "ask the agent to read"), and the copy.
  */
-export const inject = ['slots', 'remote', 'remote.lexiang', 'locale', 'sessions']
+export const inject = ['slots', 'remote', 'remote.lexiang', 'locale', 'sessions', 'uiWorkspace']
 
 /** Fallback domain when the identity call has not settled yet. */
 const FALLBACK_DOMAIN = 'https://lexiangla.com'
@@ -111,7 +113,7 @@ export function apply(ctx: ClientContext): void {
    * exception-safe: any transport throw maps to `transport-error`.
    */
   const askAgent = async (node: LexiangNode): Promise<AskAgentResult> => {
-    const current: SessionId | undefined = ctx.sessions.list.getSnapshot().current
+    const current: SessionId | undefined = ctx.uiWorkspace.currentSessionId()
     const binding = current === undefined ? undefined : ctx.sessions.binding(current)
     if (binding === undefined) return { ok: false, code: 'no-session' }
     const url = resolveLink(controller.getSnapshot().identity, node)

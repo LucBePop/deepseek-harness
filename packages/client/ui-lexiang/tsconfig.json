@@ -12,13 +12,16 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../locale"
+      "path": "../locale/tsconfig.client.json"
     },
     {
       "path": "../ui-slots"
     },
     {
       "path": "../ui-sidebar"
+    },
+    {
+      "path": "../ui-workspace"
     },
     {
       "path": "../../api/remotes/tsconfig.client.json"

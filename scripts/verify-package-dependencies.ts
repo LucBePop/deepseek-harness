@@ -7,7 +7,6 @@ import { dirname, extname, join, normalize, relative, resolve, sep } from 'node:
 import ts from 'typescript'
 import { WorkspaceTypertGenerator } from '../packages/typert/generator/src/workspace.ts'
 import { writeModuleGraph } from './gen-module-graph.ts'
-import { releaseFamily } from './release/families.ts'
 import {
   hasClientDeclaration,
   PACKAGE_DEPENDENCY_POLICY,
@@ -21,8 +20,9 @@ import {
 
 const GATE = 'verify-package-dependencies'
 const CORDIS = '@deepseek-ai/cordis'
-const VENDOR_PACKAGES = new Set(releaseFamily('vendor').members(resolve(import.meta.dirname, '..'))
-  .map(member => member.name))
+function workspaceRange(name: string): 'workspace:*' | 'workspace:~' {
+  return name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-') ? 'workspace:*' : 'workspace:~'
+}
 const RELEASE_MANIFEST_GLOB = 'packages/!(experimental)/*/package.json'
 const WORKSPACE_MANIFEST_GLOBS = [
   'apps/*/package.json',
@@ -213,6 +213,23 @@ export function collectRuntimeSourceExportUses(path: string, source: string): Ru
   const sourceFile = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const uses = new Map<string, RuntimeSourceExportUse>()
   const sourceLines = source.split(/\r?\n/u)
+  const lazyRequireBindings = new Set<string>()
+  const lazyRequireNamespaces = new Set<string>()
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement)
+      || !ts.isStringLiteralLike(statement.moduleSpecifier)
+      || statement.moduleSpecifier.text !== '@deepseek-ai/dsh-lazy-require') continue
+    const bindings = statement.importClause?.namedBindings
+    if (bindings !== undefined && ts.isNamespaceImport(bindings)) {
+      lazyRequireNamespaces.add(bindings.name.text)
+    } else if (bindings !== undefined) {
+      for (const element of bindings.elements) {
+        if ((element.propertyName ?? element.name).text === 'createLazyRequire') {
+          lazyRequireBindings.add(element.name.text)
+        }
+      }
+    }
+  }
   const record = (specifier: string, exportName: string, locationNode: ts.Node): void => {
     const key = `${specifier}\0${exportName}`
     if (uses.has(key)) return
@@ -269,10 +286,16 @@ export function collectRuntimeSourceExportUses(path: string, source: string): Ru
       && !node.isTypeOnly
       && ts.isExternalModuleReference(node.moduleReference)) {
       add(node.moduleReference.expression, NAMESPACE_RUNTIME_EXPORT, node.name)
-    } else if (ts.isCallExpression(node)
-      && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-        || ts.isIdentifier(node.expression) && node.expression.text === 'require')) {
-      add(node.arguments[0], NAMESPACE_RUNTIME_EXPORT)
+    } else if (ts.isCallExpression(node)) {
+      const lazyRequire = ts.isIdentifier(node.expression)
+        ? lazyRequireBindings.has(node.expression.text)
+        : ts.isPropertyAccessExpression(node.expression)
+          && ts.isIdentifier(node.expression.expression)
+          && lazyRequireNamespaces.has(node.expression.expression.text)
+          && node.expression.name.text === 'createLazyRequire'
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword
+        || ts.isIdentifier(node.expression) && node.expression.text === 'require'
+        || lazyRequire) add(node.arguments[0], NAMESPACE_RUNTIME_EXPORT)
     } else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
       record('react/jsx-runtime', NAMESPACE_RUNTIME_EXPORT, node)
     }
@@ -666,12 +689,6 @@ function describeSections(sections: readonly DependencySection[]): string {
   return sections.length === 0 ? 'no dependency section' : sections.join(' + ')
 }
 
-function workspaceRange(facts: PackageDependencyFacts, name: string): string {
-  const pinned = VENDOR_PACKAGES.has(name)
-    && declaredSections(facts.manifest, name).some(sectionName => section(facts.manifest, sectionName)[name] === 'workspace:*')
-  return pinned ? 'workspace:*' : 'workspace:^'
-}
-
 /** Return all manifest and policy violations in stable order. */
 export function collectPackageDependencyViolations(state: PackageDependencyState): string[] {
   const violations = [...state.policyViolations]
@@ -679,7 +696,7 @@ export function collectPackageDependencyViolations(state: PackageDependencyState
   for (const facts of state.facts) {
     for (const [name, rule] of expectedPackageDependencies(facts)) {
       const actual = declaredSections(facts.manifest, name)
-      const expectedRange = workspaceRange(facts, name)
+      const expectedRange = workspaceRange(name)
       if (rule.section === 'peer-dev') {
         if (actual.length === 2
           && actual.includes('peerDependencies')
@@ -705,7 +722,7 @@ export function collectPackageDependencyViolations(state: PackageDependencyState
     }
     for (const sectionName of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const) {
       for (const [name, range] of Object.entries(section(facts.manifest, sectionName))) {
-        const expectedRange = workspaceRange(facts, name)
+        const expectedRange = workspaceRange(name)
         if (!facts.workspaceNames.has(name) || range === expectedRange) continue
         violations.push(`${facts.manifestPath}: ${sectionName}.${name} must use ${expectedRange}, found ${range}`)
       }
@@ -752,7 +769,7 @@ function preferredRange(
   name: string,
   target: ExpectedPackageDependency['section'],
 ): string {
-  if (name === CORDIS || facts.workspaceNames.has(name)) return workspaceRange(facts, name)
+  if (name === CORDIS || facts.workspaceNames.has(name)) return workspaceRange(name)
   const order: readonly DependencySection[] = target === 'dependencies'
     ? ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
     : ['devDependencies', 'peerDependencies', 'dependencies', 'optionalDependencies']
@@ -793,7 +810,7 @@ export function repairPackageDependencyManifest(facts: PackageDependencyFacts): 
   }
   for (const sectionName of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const) {
     for (const name of Object.keys(section(facts.manifest, sectionName))) {
-      if (facts.workspaceNames.has(name)) mutableSection(facts.manifest, sectionName)[name] = workspaceRange(facts, name)
+      if (facts.workspaceNames.has(name)) mutableSection(facts.manifest, sectionName)[name] = workspaceRange(name)
     }
   }
 }
